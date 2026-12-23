@@ -1,0 +1,25 @@
+#!/bin/sh
+# Tests each commit being pushed, from a clean copy, and stops the push on any failure.
+# Uncommitted edits are not part of the copy, so a file you forgot to add shows up here.
+set -eu
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+trap 'exit 1' HUP INT TERM
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case $local_sha in
+    *[!0]*) ;;
+    *) continue ;; # deleting a remote branch: nothing to test
+    esac
+    mkdir "$dir/$local_sha" 2>/dev/null || continue # already tested in this push
+    echo "pre-push: testing $local_ref ($local_sha)"
+    git archive --output="$dir/source.tar" "$local_sha"
+    tar -xf "$dir/source.tar" -C "$dir/$local_sha"
+    if ! make -C "$dir/$local_sha" CC="${CC:-clang}" \
+        test test-asan check-sep check-static >"$dir/log" 2>&1 </dev/null; then
+        tail -n 40 "$dir/log"
+        echo "pre-push: FAILED, nothing was pushed"
+        exit 1
+    fi
+    grep -E '^TOTAL|SKIP|: passed$' "$dir/log"
+done
